@@ -5,9 +5,9 @@ use soroban_sdk::{contracttype, Address};
 pub struct Config {
     pub blnt: Address,
     pub owner: Address,
-    pub manager: Address,
     pub source_backfill: Address,
     pub total_allocation: i128,
+    pub v1_backfill: Address,
     pub vesting_end: u64,
     pub vesting_start: u64,
 }
@@ -35,8 +35,8 @@ pub struct Totals {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimAndFundDetails {
-    pub grant_claimed: i128,
-    pub lockup_funded: i128,
-    pub manager_funded: i128,
+    pub source_claimed: i128,
+    pub source_remainder: i128,
+    pub supplemental_funded: i128,
     pub owner_retained: i128,
 }
