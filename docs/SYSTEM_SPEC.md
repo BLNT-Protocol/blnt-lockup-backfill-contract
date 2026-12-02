@@ -1,357 +1,179 @@
-# BLNT Lockup Backfill Contract System Specification
+# BLNT Lockup Backfill Contract V2 System Specification
 
 ## 1. Purpose
 
-The BLNT lockup backfill contract distributes voluntarily contributed BLNT to
-the economic owners of four immutable `blend-lockup v1.0.0` contracts whose
-pre-incident Comet LP positions could not be claimed correctly from the
-deployed BLNT backfill contract.
+The BLNT lockup backfill contract V2 distributes voluntarily contributed BLNT through three new immutable contributor-grant allocations of `1,000,000 BLNT` each. It is a separately deployed successor to the immutable V1 lockup-backfill contract and does not modify V1 allocations, claims, custody, or accounting.
 
-Three lockup contracts were assigned BLNT directly, but their code exposes no
-call path capable of authorizing the deployed backfill contract's
-`claim_backfill(lockup)` invocation. One lockup contract was omitted entirely
-because its complete LP position was held through the V1 backstop, whose
-custody was not flattened to its depositors in the production claimant
-manifest. Two included lockups also had small or material V1 portions omitted.
+V2 accepts an initial direct contribution and may subsequently top itself up from BLNT that the immutable owner retains when V2 atomically invokes the deployed V1 contract's `claim_and_fund()` entrypoint. V1 always completes its own funding policy, including its existing backstop-manager allocation, before V2 observes the remainder. V2 performs no manager allocation of its own.
 
-This contract is a separately funded replacement distribution. It MUST NOT
-modify the deployed backfill contract, consume its accounting, mint BLNT, or
-claim that it changes the original 74-million-BLNT allocation. BLNT deposited
-here is a voluntary contribution from BLNT already in circulation.
+The contract MUST NOT mint BLNT, assume issuer authority, upgrade either deployed backfill contract, or consume more than the newly retained BLNT produced by its nested V1 call. Normative terms `MUST`, `MUST NOT`, `SHOULD`, and `MAY` are acceptance criteria.
 
-Normative terms `MUST`, `MUST NOT`, `SHOULD`, and `MAY` are acceptance
-criteria.
-
-## 2. Immutable mainnet bindings
+## 2. Immutable bindings and inherited vesting
 
 The production deployment MUST bind:
 
-- BLNT Stellar Asset Contract:
-  `CCBNWP5L7ZSXA3DBWCMFAVKFVRW3ZHWO7B5J557W42O64DDZNPJP7VDS`;
-- canonical deployed BLNT backfill contract:
-  `CANIE64BDFKLHROLOIY2KTQVBWUZNUKZP75DLXC272QM7TIN5N3M4LVA`;
-- immutable owner account supplied as a constructor argument and
-  recorded only in the deployment record, not hardcoded in repository source;
-  the owner is also the source contributor-grant recipient and refund recipient;
-- a verified backstop-manager instance deployed and configured before this
-  contract, which the immutable owner controls throughout the backfill period;
-  the production binding is the source-attested manager
-  `CAJUD2IQOVKPDZFJZEX2MSG7PKIE2NF4CJQ2ERBU7VF52SEM5GQL7XEB`;
-- the source backfill contract's immutable contributor-grant vesting start
-  returned by `get_grant_vesting_start()`; and
-- the source backfill contract's immutable contributor-grant vesting end
-  returned by `get_grant_vesting_end()`.
+- BLNT Stellar Asset Contract `CCBNWP5L7ZSXA3DBWCMFAVKFVRW3ZHWO7B5J557W42O64DDZNPJP7VDS`;
+- deployed V1 lockup-backfill contract `CBNRUFL5KYTT7TQMYKRMHQU5KY4LDQEUVXLI6ECKJU7OJGHC3OLGJFBV`, whose deployed WASM hash is `7c3d3591b6227827c21a0fe0da5df402bd55394fa5ed38c0bbace0400a823ddb`;
+- the immutable owner supplied as a constructor argument, which MUST equal the owner reported by V1 and is the sole refund recipient; and
+- the primary source-backfill address, contributor-grant vesting start, and contributor-grant vesting end reported by V1.
 
-Construction MUST verify that the source contract reports the bound BLNT
-token, that its contributor-grant vesting end is exactly 360 days after its
-contributor-grant vesting start, and that the start is not later than the new
-contract's construction timestamp. The replacement vesting epoch MUST use
-those source contributor-grant timestamps; it MUST NOT restart when this
-contract is deployed or funded.
+Construction MUST read V1 configuration and verify that V1 reports the supplied BLNT token and owner, that its source-backfill address differs from V2, that its contributor-grant vesting start is not later than construction, and that its vesting end is exactly 360 days after its vesting start. V2 MUST store and use those reported timestamps without restarting, extending, or otherwise changing the contributor-grant schedule.
 
-Construction MUST verify that the immutable owner initially owns the bound
-backstop manager. Every owner grant claim MUST revalidate that ownership before
-claiming or transferring BLNT. A separate operational manager, including YBX
-DAO or YSC, does not gain authority over contributor-grant claims. The owner or
-an operational manager with sufficient scope MAY later use the backstop
-manager's independent APIs to join Comet pools, deposit LP shares, and claim
-emissions. Those later operations and their pool, tier, token, counterasset,
-slippage, and allowlist choices are outside this contract.
+The V2 constructor MUST NOT accept or store a backstop-manager address. It MUST NOT validate manager ownership or independently fund a manager. Any manager validation and transfer performed inside V1 remains an immutable part of V1's nested `claim_and_fund()` execution.
 
-Network-specific test deployments MAY use different bindings, but tests and
-deployment records MUST label them unambiguously and preserve all production
-invariants.
+Network-specific test deployments MAY use different addresses, but MUST preserve these binding and schedule invariants.
 
-## 3. Evidence and allocations
+## 3. Allocations and deployment evidence
 
-All amounts use seven-decimal raw units. The share-based allocation rate is
-derived from the same production backfill basis:
+All amounts use seven-decimal raw units. Production V2 MUST contain exactly three immutable beneficiary allocations of `1,000,000.0000000 BLNT` (`10,000,000,000,000` raw units) each, for an aggregate of `3,000,000.0000000 BLNT` (`30,000,000,000,000` raw units).
 
-`74,000,000 BLNT / 14,610,061.9813817 LP-equivalent shares`.
+The reusable contract MUST accept a nonempty list of immutable beneficiary/allocation pairs through its constructor, reject its own address, duplicate beneficiaries, non-positive amounts, and allocation-sum overflow, and derive the immutable aggregate from the accepted list. It MUST NOT embed beneficiary addresses or independently enforce a production-specific count or amount.
 
-The production deployment MUST supply exactly these immutable replacement
-allocations as constructor arguments:
+Production deployment tooling MUST consume an ignored private V2 allocation manifest supplied at deployment time and MUST fail unless it contains exactly three approved, unique beneficiary addresses, three exact one-million-BLNT amounts, and the exact three-million-BLNT aggregate. The constructor argument MUST be generated from that same validated private input. Beneficiary addresses MUST NOT be committed, copied into tracked documentation, or printed in committed logs. A tracked deployment record MAY retain only the private manifest's SHA-256 digest, entry count, and aggregate. Until the private manifest is independently reviewed and passes validation, V2 MUST NOT be treated as production-deployable.
 
-1. Lockup
-   `CBJJOIRNZOFH5NGTU2SLFEAK4TB5P2KSOCOWTSWCTYNBSMMIBYFMFETV`
-   - owner and beneficiary:
-     `GBDVBOWFPYWJS3BVS4H4YYOGN7UTMR4TKKPJ77YK2N7LD7OVYI35NN52`;
-   - pre-incident LP-equivalent shares: `175,558.4040441`;
-   - replacement allocation: `889,203.7498416 BLNT`.
-2. Lockup
-   `CCJGQ7FUZ7KTRRBMW3KJ2IUNKN2TTJ6HKEKUZVORQBALMJNTUT6XVYVH`
-   - owner and beneficiary:
-     `GCQEFBTWQMZMKS2PAFUKQN7QE5YQ4SFSU5PTRAV7WETVT6LNKDE5ARA7`;
-   - pre-incident LP-equivalent shares: `149,999.1252928`;
-   - replacement allocation: `759,745.9398743 BLNT`.
-3. Lockup
-   `CD7UCK6QPQVXGHI36HEVNAJXRO6GPFWSVBJDXK37ENL3DZ2NKEX5WM4S`
-   - owner recorded at the cutoff:
-     `GBANEKU4QTP7KP3AX5ZZKZKNAHTXF37B62DDJUFNYJAFZDSOV5GDTR6N`;
-   - that owner was merged on 2026-10-11 into the immutable beneficiary:
-     `GANNTI6OTKR6WSOVOIGUMT7GMSSEPV3UL3W4VI22VLFW3NT5ABOZ2YFB`;
-   - pre-incident LP-equivalent shares: `150,068.0000001`;
-   - replacement allocation: `760,094.7904368 BLNT`.
-4. Lockup
-   `CDJDJJYJU5DDX267RYB3RWYS6FFJXAXQABV2YNXJ3RGFEIR3X7B43UPQ`
-   - owner and beneficiary:
-     `GBJXBKZ643REPENN3NBTVGNH3DCDJGVYQE3QDA37WMAERN4JE4HTZQCW`;
-   - pre-incident LP-equivalent shares: `263,612.1321711`;
-   - replacement allocation: `1,335,196.1001616 BLNT`.
+This repository restriction does not make the beneficiaries confidential after deployment. Constructor arguments and contract storage are public on Stellar, and V2 deliberately exposes the immutable allocation list for verification.
 
-The production deployment aggregate MUST be exactly
-`3,744,240.5803143 BLNT`. Deployment tooling and acceptance review MUST verify
-the exact four beneficiary/amount pairs, entry count, and aggregate against
-this table before instantiation. The contract MUST NOT embed or independently
-enforce this production-specific table, beneficiary count, or aggregate.
-Construction MUST reject a contract self-beneficiary, duplicate beneficiary,
-non-positive amount, or arithmetic overflow, and MUST derive and immutably
-store the deployment aggregate from the accepted constructor list.
+Funding these allocations reuses already-issued BLNT and creates no additional issuance.
 
-The committed `allocations/production.json` manifest is the production
-constructor source. Before a production constructor invocation, deployment
-tooling MUST run `make validate-production-allocations` and MUST obtain the
-complete `allocation_list` argument from `make production-allocation-args`.
-The validator MUST fail unless the manifest's digest, exact ordered entries,
-unique beneficiary count, and aggregate all match this section. Deployment
-tooling MUST NOT hand-construct or substitute that argument.
+## 4. Vesting and immediate availability
 
-These are full share-based replacement amounts. They intentionally include
-the V1 portions omitted from the production claimant manifest. The source
-backfill allocations assigned to three lockup contract addresses remain
-unchanged and inaccessible through this contract.
-
-## 4. Vesting and claim closure
-
-For beneficiary allocation `A`, source vesting start `S`, source vesting end
-`E`, and current ledger timestamp `T`, cumulative vested BLNT MUST equal:
+For allocation `A`, inherited V1 contributor-grant vesting start `S`, inherited vesting end `E`, and current ledger timestamp `T`, cumulative vested BLNT MUST equal:
 
 - zero when `T <= S`;
 - `floor(A * (T - S) / (E - S))` when `S < T < E`; and
 - exactly `A` when `T >= E`.
 
-Vesting MUST accrue per second from the original source contract's deployment
-epoch. Funding time, claim time, and this contract's deployment time MUST NOT
-alter vesting.
+Vesting MUST accrue per second from the original contributor-grant epoch. V2 deployment, direct funding, and periodic `claim_and_fund()` calls MUST NOT restart or delay vesting. If V2 is deployed after `S`, each beneficiary's already-vested and unclaimed portion MUST be immediately claimable to the extent V2 has BLNT custody.
 
-Construction MUST leave claims open. Time alone MUST NOT expire or otherwise
-change claims, funding, or vesting. Claims remain open until the designated
-owner explicitly closes them through the refund entrypoint defined below.
+Claims remain open until the immutable owner explicitly closes them through `expire_claims()`.
 
 ## 5. Funding
 
-### 5.1 Direct funding
+### 5.1 Direct prefunding
 
 `fund(from, amount) -> i128` MUST:
 
 1. require `from` authorization;
-2. require a positive amount;
-3. reject a transfer that would make contract BLNT custody exceed aggregate
-   allocation less aggregate successful claims;
-4. transfer exactly `amount` BLNT from `from` to the contract;
-5. verify the exact balance increase; and
-6. emit the funding source, amount, and post-funding balance.
+2. require a positive amount and reject the V2 contract as `from`;
+3. reject a transfer that would make V2 custody exceed aggregate allocation less aggregate successful claims;
+4. transfer exactly `amount` BLNT from `from` to V2;
+5. verify the exact balance increase;
+6. emit the funding source, amount, and post-funding balance; and
+7. return exactly `amount`.
 
-Any address MAY fund the contract. Funding creates no ownership, withdrawal,
-refund, governance, or allocation rights.
+Any address MAY prefund V2. Funding creates no ownership, refund, governance, or allocation rights. Direct funding MUST fail after claims close.
 
-Direct funding MUST fail after claims have been explicitly closed so newly
-transferred BLNT cannot become stranded.
+The intended launch sequence is to prefund at least the aggregate entitlement already vested at deployment so that vested claims are immediately payable. Prefunding MAY cover the full three-million-BLNT allocation.
 
-### 5.2 Atomic owner claim and BLNT allocation
+### 5.2 Atomic V1 claim and V2 top-up
 
 `claim_and_fund() -> i128` MUST:
 
 1. require authorization by the immutable owner;
-2. require the bound backstop manager to still report that immutable owner;
-3. invoke `claim_grant(owner)` on the canonical source backfill
-   contract and read the exact positive amount `C` returned;
-4. calculate the manager funding amount as `M = floor(C / 3)`;
-5. calculate the aggregate vested replacement entitlement by applying the
-   section 4 vesting formula to the aggregate immutable allocation, subtract
-   aggregate successful beneficiary claims, then calculate the current
-   replacement-claim funding gap as that vested-and-unclaimed amount less
-   current contract BLNT custody, floored at zero;
-6. while claims are open, set the lockup-funding amount `L` to the lesser of
-   that funding gap and `C - M`; after claims are closed, set `L = 0`;
-7. require a pre-existing BLNT allowance from the owner to this contract
-   sufficient for `L + M`;
-8. use that allowance to transfer exactly `L` BLNT from the owner to this
-   contract;
-9. use that allowance to transfer exactly `M` BLNT from the owner to the bound
-   backstop manager;
-10. verify that contract custody increased by exactly `L`, manager custody
-   increased by exactly `M`, and the owner retained exactly `C - L - M` from
-   the source claim;
-11. emit `C`, `L`, `M`, and the owner-retained amount; and
-12. return exactly the grant amount `C` claimed from the source backfill
-    contract.
+2. set the V2 reentrancy lock before invoking V1;
+3. record the owner's BLNT balance `B0` and V2 custody `K0`;
+4. invoke `claim_and_fund()` on the bound V1 contract and receive its returned source-grant claim amount `C`;
+5. read the owner's BLNT balance `B1` immediately after V1 returns and require `B1 >= B0`;
+6. define the exact newly retained V1 remainder as `R = B1 - B0`, without treating any pre-existing owner balance as available to V2;
+7. calculate V2's current vested-and-unclaimed funding gap `G` from the inherited vesting schedule, aggregate successful claims, and `K0`;
+8. while V2 claims are open, set the V2 top-up `F = min(R, G)`; after claims close, set `F = 0`;
+9. use a pre-existing BLNT allowance from the owner to V2 to transfer exactly `F` from the owner into V2;
+10. define the final newly retained owner amount as `O = R - F`;
+11. verify that V2 custody increased by exactly `F` and that the owner's final balance equals `B0 + O`;
+12. emit `C`, `R`, `F`, and `O`; and
+13. return exactly `C`.
 
-The source claim, lockup contribution, and manager funding MUST be one atomic
-call tree. A failed authorization, ownership check, source claim, transfer, or
-balance reconciliation MUST roll back the entire source claim and every
-transfer. The owner's signed authorization tree MUST NOT bind the
-execution-time `L` or `M` amounts: contributor-grant vesting can advance
-between simulation and submission, so the contract MUST perform the dynamic
-transfers as the pre-approved spender. An insufficient or expired allowance
-MUST fail atomically and leave the source grant claimable. Direct funding and
-beneficiary claims remain independent of the manager. BLNT transferred to the
-manager is intentionally left in its custody until the owner or an authorized
-operational manager performs later LP and backstop operations. This contract
-MUST NOT select pools or tiers, calculate Comet joins, transfer counterassets,
-deposit LP shares, or claim emissions.
+V2 MUST NOT calculate, reserve, or transfer a manager amount. It MUST NOT inspect the V1 manager balance or depend on a manager address. V1 is responsible for completing its own lockup funding and manager transfer before returning. Consequently, `R` is the BLNT left in the owner's wallet only after all immutable V1 behavior succeeds.
 
-BLNT already claimed before this contract exists MUST be contributed through
-`fund`; it cannot be retroactively coupled to an earlier source claim.
-The intended funding sequence is an initial direct contribution of already
-claimed BLNT sufficient to cover replacement entitlement vested at that time,
-followed by automatically bounded top-ups as additional replacement entitlement
-vests. Unvested replacement entitlement MUST NOT consume the owner's current
-contributor-grant claim. When custody covers all currently vested-and-unclaimed
-replacement entitlement, the inferred `L` MUST remain zero so the owner retains
-`C - M`. When vesting later creates a new shortfall, only that current shortfall
-MAY be funded from a later contributor-grant claim. At vesting end the same
-formula converges on the complete remaining replacement obligation.
+The nested V1 operation, V2 top-up, and balance reconciliation MUST be one atomic call tree. Failure of owner authorization, V1 execution, the V2 allowance, transfer, arithmetic, or reconciliation MUST roll back V1 and V2 completely. The V2 transfer MUST use allowance-based `transfer_from` so the dynamically calculated `F` is not embedded in the owner's signed invocation tree and per-second vesting between simulation and submission does not invalidate authorization.
 
-After claims have been explicitly closed, the atomic owner operation MUST infer a
-zero lockup-funding amount. It MAY continue to claim the owner's source grant
-and transfer `M` to the independently operated backstop manager.
+Periodic calls top up only the currently vested V2 shortfall. When direct prefunding already covers that shortfall, `F` MUST be zero and the entire remainder `R` MUST stay in the owner wallet. When later vesting or beneficiary payments create a new vested funding gap, a later call MAY fill only that gap. If V1 has no currently claimable source grant, its failure MUST leave all V1 and V2 state unchanged; independently held BLNT may still be contributed through `fund()`.
 
-## 6. Beneficiary claims under partial funding
+After V2 claims close, `claim_and_fund()` MAY still invoke V1 but MUST transfer zero BLNT into V2 and leave the complete V1 remainder in the owner wallet.
+
+## 6. Beneficiary claims
 
 `claim(beneficiary) -> i128` MUST:
 
-1. require `beneficiary` authorization;
-2. reject an address outside the immutable beneficiary table;
-3. calculate vested-and-unclaimed entitlement as cumulative vested allocation
-   less that beneficiary's successful prior claims;
-4. calculate available BLNT as the contract's current BLNT balance;
-5. transfer `min(vested_and_unclaimed, available_blnt)` to the same
-   beneficiary;
-6. reject when that minimum is zero;
-7. increment beneficiary and aggregate progress by exactly the transferred
-   amount; and
-8. verify the exact contract debit before completing.
+1. require beneficiary authorization;
+2. reject an address outside the immutable allocation table;
+3. calculate vested-and-unclaimed entitlement from the inherited schedule;
+4. pay the lesser of that entitlement and current V2 BLNT custody;
+5. reject when the payable amount is zero;
+6. increment beneficiary and aggregate progress by exactly the transferred amount;
+7. transfer only to the beneficiary; and
+8. verify the exact contract debit.
 
-If custody is insufficient, a successful claim MUST leave the unpaid remainder
-in the beneficiary's entitlement. The beneficiary MAY claim again after more
-BLNT is funded. A partial payout MUST NOT mark an allocation complete.
+Partial funding MUST NOT erase unpaid entitlement. Available custody is shared in ledger order; a successful earlier claim may delay another beneficiary but cannot reduce the latter's recorded entitlement.
 
-Available custody is shared rather than reserved per beneficiary. Among
-simultaneously vested claims, successful transactions consume available funds
-in ledger order. This may delay later claimants but MUST NOT reduce their
-recorded entitlement. Funding MUST eventually reach the aggregate allocation
-for every beneficiary to receive the full amount.
-
-## 7. Claim closure and refund
+## 7. Claim closure and recovery
 
 `expire_claims() -> i128` MUST atomically:
 
 1. require authorization by the immutable owner;
-2. reject if claims have already been closed;
-3. mark claims permanently closed;
-4. transfer the contract's complete remaining BLNT balance, if positive, to
-   that owner;
-5. verify the exact contract debit and owner balance increase for a positive
-   refund;
-6. leave immutable allocations and historical claimed progress unchanged; and
-7. emit the owner, refunded amount, and aggregate claimed amount.
+2. reject repeated closure;
+3. permanently close V2 beneficiary claims and new V2 funding;
+4. transfer V2's complete remaining BLNT custody, if any, to the immutable owner;
+5. verify the exact V2 debit and owner increase;
+6. preserve immutable allocations and historical claim progress;
+7. emit the owner, refunded amount, and aggregate claimed amount; and
+8. return the refunded amount.
 
-The entrypoint MUST NOT accept a caller-selected recipient, transfer another
-asset, or confer refund rights on a funder. Before the entrypoint succeeds,
-beneficiary claims and funding remain available. After it succeeds,
-beneficiary claims and new lockup funding MUST fail permanently even when the
-refund amount was zero. A later direct token transfer is outside the supported
-API and cannot be recovered through a second closure call.
+This is the sole recovery path and exists so prefunded BLNT can be recovered if the V2 distribution must be abandoned or an operational problem occurs. It MUST NOT accept a caller-selected recipient or recover any asset other than BLNT. Direct BLNT transfers received after closure are outside the supported API and cannot be recovered through a second closure call.
 
-## 8. Accounting and views
+## 8. Views
 
-The contract SHOULD expose only the views required to independently verify:
+The contract SHOULD expose only the views required to verify:
 
-- BLNT and source-backfill bindings;
-- immutable owner;
-- backstop-manager binding;
-- source vesting start and end;
-- whether claims have been closed;
-- each beneficiary's immutable allocation, cumulative vested amount,
-  cumulative claimed amount, and currently payable amount;
-- aggregate allocated, claimed, outstanding, funded-custody, and currently
-  vested funding-gap amounts; and
-- the complete bounded beneficiary list.
+- BLNT, V1 lockup-backfill, primary source-backfill, owner, and inherited vesting bindings;
+- immutable beneficiary allocations and complete bounded beneficiary list;
+- whether claims are closed;
+- each beneficiary's allocation, vested, claimed, unclaimed, and currently payable amounts; and
+- aggregate allocated, claimed, custody, outstanding, and currently vested funding-gap amounts.
 
-`currently payable` MUST reflect both vesting and current contract custody.
-`outstanding` MUST include vested and unvested unclaimed allocations.
-`funding gap` MUST equal aggregate vested allocation less aggregate claimed and
-current BLNT custody, floored at zero. `outstanding` MUST continue to report the
-complete vested and unvested unclaimed allocation. After closure these values
-remain informational and do not reopen claims or authorize new funding.
+`currently payable` MUST reflect both vesting and custody. `outstanding` MUST include vested and unvested unclaimed allocation. Views remain informational after closure and MUST NOT reopen claims.
 
 ## 9. Security and lifecycle
 
 The contract MUST:
 
-- use checked `i128` arithmetic and reject overflow or inconsistent state;
-- use a reentrancy lock around every external token or source-contract call;
-- update claim progress before transfer and rely on atomic rollback on failure;
+- use checked `i128` arithmetic and no floating-point arithmetic;
+- use a reentrancy lock around every token or V1 cross-contract call;
+- update claim progress before transfer and rely on atomic rollback;
 - verify exact token balance deltas;
-- reject its own address as a funder or beneficiary;
-- maintain and renew instance and persistent-state TTLs through normal calls;
-- contain no administrator, upgrade, allocation mutation, arbitrary
-  withdrawal, mint, burn, or arbitrary-call entrypoint; the sole
-  recovery path is the owner-authorized, BLNT-only claim closure and refund
-  defined above; and
+- never spend the owner's balance existing before a nested V1 call;
+- reject itself as funder, beneficiary, owner, or V1 binding;
+- extend instance-state TTL through normal calls;
+- contain no administrator, upgrade, allocation mutation, arbitrary withdrawal, mint, burn, manager funding, or arbitrary-call entrypoint; and
 - include source repository metadata in release WASM.
 
-The supported `fund` paths MUST prevent overfunding, and deployment
-instructions MUST warn against direct token transfers. Any BLNT sent directly
-to the contract remains unavailable until beneficiary claims consume it or the
-one-time closure returns the remaining balance to the owner.
+Supported funding paths MUST prevent overfunding. Deployment instructions MUST warn that unsupported direct token transfers can overfund custody and remain recoverable only through beneficiary claims or the one-time owner closure.
 
 ## 10. Required tests
 
 Tests MUST cover:
 
-- constructor rejection of duplicate beneficiaries, non-positive allocations,
-  contract self-beneficiaries, and allocation-sum overflow;
-- correct derivation and immutable use of the constructor-supplied allocation
-  aggregate;
-- fail-closed production-manifest validation and exact constructor-argument
-  generation;
-- source vesting start, midpoint flooring, vesting end, and post-end claims;
-- deployment after `S` without restarting vesting;
-- each beneficiary and the merged-owner successor;
-- unauthorized and unknown-beneficiary claims;
-- zero custody, partial custody, repeated partial claims, and later refill;
-- first-come custody consumption without entitlement loss;
-- direct funding, overfunding rejection, and exact balance verification;
-- atomic source claim, lockup funding, and exact one-third manager funding;
-- owner authorization remaining valid when contributor-grant vesting advances
-  between authorization preparation and execution;
-- allowance consumption across both dynamic transfers and complete rollback
-  when the allowance is insufficient or expired;
-- manager ownership verification at construction and immediately before each
-  owner grant claim;
-- complete rollback when manager ownership is transferred prematurely;
-- exact lockup, manager, and owner BLNT balance reconciliation;
-- automatic lockup funding capped by both the post-manager remainder and the
-  current aggregate vested funding gap;
-- pre-funding that covers the current aggregate vested entitlement causing the
-  owner to retain the complete post-manager portion of the source claim;
-- later vesting reopening only the newly accrued replacement-funding gap rather
-  than front-loading future entitlement;
-- already-claimed owner funds through `fund`;
-- transfer failures, reentrancy, overflow, and state rollback;
-- full funding and full distribution with zero remaining entitlement;
-- claims and funding remaining open until explicit closure;
-- rejection of closure without owner authorization;
-- exact full-custody refund to the owner at closure, including balance-delta
-  verification, zero-custody closure, repeated-closure rejection, and
-  unchanged claim progress;
-- permanent rejection of beneficiary claims and new lockup funding after
-  closure; and
+- constructor validation, immutable V1 bindings, and exact inherited vesting timestamps;
+- duplicate, non-positive, self-beneficiary, and aggregate-overflow rejection;
+- deployment after vesting start with immediately claimable prefunded amounts;
+- start, midpoint-flooring, end, and post-end vesting boundaries;
+- fail-closed validation and constructor-argument generation from an ignored private manifest containing exactly three unique one-million-BLNT allocations and a three-million aggregate;
+- direct prefunding, full prefunding, partial funding, refill, and overfunding rejection;
+- beneficiary authorization, unknown beneficiaries, repeated partial claims, and first-come custody consumption without entitlement loss;
+- V1 execution preceding V2 top-up;
+- V2 top-up capped by both the newly retained V1 remainder and the current vested funding gap;
+- zero top-up when prefunding covers the current vested gap;
+- later vesting reopening only the newly accrued funding gap;
+- proof that V2 never spends the owner's pre-existing BLNT;
+- proof that V2 performs no independent manager transfer or manager validation;
+- owner authorization remaining valid when vesting advances between preparation and execution;
+- V2 allowance failure and complete nested V1 rollback;
+- V1 failure and complete V2 rollback;
+- exact owner, V2 custody, and event reconciliation;
+- reentrancy, token mismatch, transfer mismatch, and arithmetic failures;
+- owner-only closure, complete refund, zero-custody closure, repeated-closure rejection, and unchanged historical progress;
+- permanent claim and direct-funding rejection after closure;
+- zero V2 top-up and complete owner retention when `claim_and_fund()` is called after closure; and
 - TTL extension and restoration behavior.
 
-Production deployment acceptance MUST independently reproduce and validate the
-exact four canonical allocation inputs, their aggregate, optimized WASM hash,
-constructor arguments, source vesting timestamps, and contract bindings before
-any BLNT is funded.
+Before production deployment, acceptance review MUST additionally reproduce the exact V1 mainnet binding and deployed WASM hash, BLNT token, owner, source-backfill address, inherited vesting timestamps, private-manifest digest, three exact private allocation entries, aggregate, optimized V2 WASM hash, and constructor arguments. The beneficiary addresses are reviewed at deployment time and MUST remain absent from tracked repository files.

@@ -1,73 +1,49 @@
 # BLNT Lockup Backfill Contract
 
-An immutable Soroban contract for voluntarily funded replacement BLNT
-backfill claims owed to the economic owners of four `blend-lockup v1.0.0`
-contracts.
+An immutable Soroban contract for three supplemental contributor grants of 1,000,000 BLNT each. Beneficiaries receive the original BLNT contributor-grant vesting schedule, including immediate access to the portion already vested when this contract is funded.
 
-The constructor accepts immutable beneficiary/allocation pairs, rejects
-duplicates and non-positive amounts, and derives the aggregate allocation used
-by funding and claim accounting. Production deployment tooling and review are
-responsible for verifying the exact four canonical pairs and aggregate before
-instantiation.
+V2 is designed to work alongside the deployed V1 backfill contract. Its constructor binds the BLNT token, deployed V1 address, immutable owner, and deployment-supplied beneficiary/allocation list. It reads V1's configuration to inherit the original source contract and exact 360-day vesting timestamps. V2 does not store or independently fund a backstop manager.
 
-For production, validate the committed manifest and generate the complete
-constructor argument from the same checked input:
+The owner may fund V2 directly. The no-argument `claim_and_fund()` entrypoint also:
+
+1. atomically invokes V1 `claim_and_fund()`, allowing V1 to complete its immutable lockup and manager funding;
+2. measures only the BLNT that V1 newly leaves in the owner wallet;
+3. transfers the lesser of that amount and V2's currently vested funding gap into V2; and
+4. leaves every excess token, plus all pre-existing owner BLNT, in the owner wallet.
+
+The owner must maintain the allowances required independently by V1 and V2. If either nested operation, allowance transfer, balance reconciliation, or state update fails, the complete call rolls back.
+
+Beneficiaries authorize their own claims, and underfunding never erases unpaid entitlement. The immutable owner may call `expire_claims()` to permanently close V2 claims and recover all BLNT held by V2 if the backfill must be unwound. There is no administrator, upgrade, allocation mutation, arbitrary recovery, minting, or V2 manager-funding path.
+
+See [the system specification](docs/SYSTEM_SPEC.md) for normative behavior.
+
+## Private production allocations
+
+Production uses exactly three unique beneficiaries with exactly `10000000000000` raw units each, for `30000000000000` raw units total. Beneficiary addresses are deliberately excluded from this repository. They must be supplied at deployment in an ignored private manifest, which defaults to `.deployment/v2-allocations.json`:
+
+```json
+{
+  "schema_version": 2,
+  "allocation_total_raw": "30000000000000",
+  "allocations": [
+    { "beneficiary": "<private Stellar G-address>", "amount_raw": "10000000000000" },
+    { "beneficiary": "<private Stellar G-address>", "amount_raw": "10000000000000" },
+    { "beneficiary": "<private Stellar G-address>", "amount_raw": "10000000000000" }
+  ]
+}
+```
+
+Validate the private input and generate the constructor argument from that same validated file:
 
 ```sh
 make validate-production-allocations
 make production-allocation-args
+make production-allocation-digest
 ```
 
-Production deployment tooling must consume the second command's output as the
-`allocation_list` argument rather than constructing that argument separately.
+The constructor argument command intentionally prints the private addresses to the deployment terminal. Do not redirect it into tracked files or attach it to public CI logs. A tracked deployment record may include only the manifest digest, beneficiary count, and aggregate allocation. The committed `allocations/production.json` is historical V1 evidence and is not a V2 deployment input.
 
-The contract preserves the deployed BLNT backfill contract's original
-360-day contributor-grant vesting epoch, supports partial funding without
-erasing unpaid entitlement, and keeps replacement claims open until the
-immutable owner explicitly closes them. The owner may close all remaining
-claims at any time and atomically return the complete remaining BLNT custody to
-the owner wallet. The no-argument `claim_and_fund()` entrypoint atomically:
-
-1. claims the immutable owner's currently vested contributor grant;
-2. automatically funds the currently vested lockup-owner shortfall, capped by
-   the two-thirds not reserved for manager funding;
-3. transfers exactly one-third of the source claim to the bound backstop
-   manager; and
-4. leaves all remaining BLNT in the owner wallet.
-
-Construction and every contributor-grant claim verify that the immutable owner
-owns the bound backstop manager. A separate manager such as YBX DAO or YSC may
-later join Comet pools, deposit LP shares, and claim emissions within its
-configured scope, but cannot authorize contributor-grant claims. Those later
-operations are deliberately decoupled so temporary counterasset, reserve,
-slippage, or backstop conditions cannot block the source grant claim.
-
-The intended funding sequence is a direct initial contribution from BLNT
-already held by the owner sufficient to cover replacement entitlement vested
-at that time, followed by bounded top-ups as additional replacement entitlement
-vests. Future unvested lockup entitlement does not consume the owner's current
-contributor-grant claim. A zero top-up remains valid whenever custody covers
-the currently vested-and-unclaimed replacement entitlement.
-
-Before invoking `claim_and_fund()`, the owner must approve this contract as a
-BLNT spender for an amount and expiration sufficient to cover the inferred
-lockup and manager transfers. The allowance keeps those execution-time amounts
-out of the owner's signed invocation tree, so continued per-second vesting
-between simulation and submission cannot invalidate the authorization. An
-insufficient or expired allowance causes the complete operation, including the
-source grant claim, to roll back.
-
-The contract cannot mint BLNT and has no administrator, upgrade, allocation
-mutation, arbitrary recovery, or caller-selected refund recipient. See [the
-system specification](docs/SYSTEM_SPEC.md) for the normative requirements and
-deployment bindings.
-
-The production deployment binds the source-attested YieldBlent backstop
-manager
-`CAJUD2IQOVKPDZFJZEX2MSG7PKIE2NF4CJQ2ERBU7VF52SEM5GQL7XEB`. The immutable
-owner remains an explicit constructor argument and is intentionally not
-hardcoded in this repository. Production deployment must verify that the
-manager reports that same owner before constructing this contract.
+The addresses will become public in the Stellar constructor invocation and V2 contract storage after deployment. Keeping the private manifest out of Git prevents premature repository disclosure; it does not provide on-chain confidentiality.
 
 ## Development
 
@@ -78,6 +54,4 @@ make test
 make build
 ```
 
-No production deployment is recorded yet. Deployment must use the exact
-source-attested release WASM and the migration repository's fail-closed
-deployment runner.
+No V2 production deployment is recorded. Deployment, funding, or publishing requires a separately reviewed deployment procedure and private allocation input.

@@ -1,8 +1,10 @@
 SOURCE_REPO_META := source_repo=github:BLNT-Protocol/blnt-lockup-backfill-contract
 WASM := target/wasm32v1-none/optimized/blnt_lockup_backfill_contract.wasm
+V2_ALLOCATION_MANIFEST ?= .deployment/v2-allocations.json
 
 .PHONY: build verify-source-metadata validate-production-allocations \
-	production-allocation-args test-production-allocations test check fmt clean
+	production-allocation-args production-allocation-digest \
+	test-production-allocations test check fmt clean
 
 build:
 	stellar contract build --package blnt-lockup-backfill-contract --locked \
@@ -16,10 +18,13 @@ verify-source-metadata:
 		{ printf 'error: missing source_repo metadata in lockup backfill WASM\n' >&2; exit 1; }
 
 validate-production-allocations:
-	bash scripts/validate-production-allocations.sh validate
+	bash scripts/validate-production-allocations.sh validate $(V2_ALLOCATION_MANIFEST)
 
 production-allocation-args:
-	@bash scripts/validate-production-allocations.sh print-constructor-arg
+	@bash scripts/validate-production-allocations.sh print-constructor-arg $(V2_ALLOCATION_MANIFEST)
+
+production-allocation-digest:
+	@bash scripts/validate-production-allocations.sh digest $(V2_ALLOCATION_MANIFEST)
 
 test-production-allocations:
 	bash scripts/validate-production-allocations.sh self-test

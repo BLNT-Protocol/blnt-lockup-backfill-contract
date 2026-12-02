@@ -9,7 +9,7 @@ pub enum LockupBackfillError {
     InvalidAllocation = 1502,
     DuplicateBeneficiary = 1503,
     InvalidVesting = 1505,
-    InvalidManager = 1506,
+    InvalidSource = 1506,
     NoClaim = 1510,
     NothingClaimable = 1511,
     InvalidAmount = 1512,

@@ -8,3 +8,6 @@
 .env.*
 !.env.example
 /deployments/private/
+
+# V2 beneficiary manifests and other deployment-local inputs are private.
+/.deployment/

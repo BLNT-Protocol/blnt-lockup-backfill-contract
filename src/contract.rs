@@ -1,5 +1,5 @@
 use crate::{
-    clients::{BackstopManagerClient, SourceBackfillClient},
+    clients::V1LockupBackfillClient,
     errors::LockupBackfillError,
     events, storage,
     types::{ClaimAndFundDetails, ClaimState, Config, Totals},
@@ -113,39 +113,36 @@ fn vested_funding_gap(e: &Env, config: &Config, custody: i128) -> i128 {
     }
 }
 
-fn validate_manager(e: &Env, config: &Config) {
-    let client = BackstopManagerClient::new(e, &config.manager);
-    if client.owner() != config.owner {
-        panic_with_error!(e, LockupBackfillError::InvalidManager);
-    }
-}
-
 #[contractimpl]
 impl BlntLockupBackfillContract {
     pub fn __constructor(
         e: Env,
         blnt: Address,
-        source_backfill: Address,
+        v1_backfill: Address,
         owner: Address,
-        manager: Address,
         allocation_list: Vec<(Address, i128)>,
     ) {
         let contract = e.current_contract_address();
         if owner == contract
-            || manager == contract
-            || source_backfill == contract
+            || v1_backfill == contract
             || TokenClient::new(&e, &blnt).decimals() != 7
         {
             panic_with_error!(&e, LockupBackfillError::InvalidConfig);
         }
 
         storage::set_lock(&e, true);
-        let source = SourceBackfillClient::new(&e, &source_backfill);
-        if source.get_blnt_token() != blnt {
+        let v1_config = V1LockupBackfillClient::new(&e, &v1_backfill).get_config();
+        if v1_config.blnt != blnt {
             panic_with_error!(&e, LockupBackfillError::InvalidToken);
         }
-        let vesting_start = source.get_grant_vesting_start();
-        let vesting_end = source.get_grant_vesting_end();
+        if v1_config.owner != owner
+            || v1_config.source_backfill == contract
+            || v1_config.source_backfill == v1_backfill
+        {
+            panic_with_error!(&e, LockupBackfillError::InvalidSource);
+        }
+        let vesting_start = v1_config.vesting_start;
+        let vesting_end = v1_config.vesting_end;
         if vesting_start > e.ledger().timestamp()
             || vesting_end.checked_sub(vesting_start) != Some(VESTING_DURATION_SECONDS)
         {
@@ -163,16 +160,18 @@ impl BlntLockupBackfillContract {
             total = checked_add(&e, total, amount);
             allocations.set(beneficiary, amount);
         }
+        if total == 0 {
+            panic_with_error!(&e, LockupBackfillError::InvalidAllocation);
+        }
         let config = Config {
             blnt,
             owner,
-            manager,
-            source_backfill,
+            source_backfill: v1_config.source_backfill,
             total_allocation: total,
+            v1_backfill,
             vesting_end,
             vesting_start,
         };
-        validate_manager(&e, &config);
         storage::set_config(&e, &config);
         storage::set_allocations(&e, &allocations);
         storage::set_claims_closed(&e, false);
@@ -244,39 +243,32 @@ impl BlntLockupBackfillContract {
         config.owner.require_auth();
 
         storage::set_lock(&e, true);
-        validate_manager(&e, &config);
         let blnt = TokenClient::new(&e, &config.blnt);
         let contract = e.current_contract_address();
         let owner_before = blnt.balance(&config.owner);
         let contract_before = blnt.balance(&contract);
-        let manager_before = blnt.balance(&config.manager);
 
-        let source_claimed =
-            SourceBackfillClient::new(&e, &config.source_backfill).claim_grant(&config.owner);
-
-        let manager_amount = source_claimed / 3;
-        let post_manager = checked_sub(&e, source_claimed, manager_amount);
+        let source_claimed = V1LockupBackfillClient::new(&e, &config.v1_backfill).claim_and_fund();
+        if source_claimed <= 0 {
+            panic_with_error!(&e, LockupBackfillError::NoClaim);
+        }
+        let owner_after_source = blnt.balance(&config.owner);
+        let source_remainder = owner_after_source
+            .checked_sub(owner_before)
+            .unwrap_or_else(|| panic_with_error!(&e, LockupBackfillError::BalanceMismatch));
         let funding_gap = vested_funding_gap(&e, &config, contract_before);
-        let lockup_amount = if storage::claims_closed(&e) {
+        let supplemental_amount = if storage::claims_closed(&e) {
             0
         } else {
-            funding_gap.min(post_manager)
+            funding_gap.min(source_remainder)
         };
 
-        if lockup_amount > 0 {
-            blnt.transfer_from(&contract, &config.owner, &contract, &lockup_amount);
+        if supplemental_amount > 0 {
+            blnt.transfer_from(&contract, &config.owner, &contract, &supplemental_amount);
         }
-        if manager_amount > 0 {
-            blnt.transfer_from(&contract, &config.owner, &config.manager, &manager_amount);
-        }
-        let owner_retained = checked_sub(
-            &e,
-            checked_sub(&e, source_claimed, lockup_amount),
-            manager_amount,
-        );
-        if blnt.balance(&contract).checked_sub(contract_before) != Some(lockup_amount)
-            || blnt.balance(&config.manager).checked_sub(manager_before) != Some(manager_amount)
-            || blnt.balance(&config.owner).checked_sub(owner_before) != Some(owner_retained)
+        let owner_retained = checked_sub(&e, source_remainder, supplemental_amount);
+        if blnt.balance(&contract).checked_sub(contract_before) != Some(supplemental_amount)
+            || blnt.balance(&config.owner) != checked_add(&e, owner_before, owner_retained)
         {
             panic_with_error!(&e, LockupBackfillError::BalanceMismatch);
         }
@@ -285,9 +277,9 @@ impl BlntLockupBackfillContract {
         events::claim_and_fund(
             &e,
             ClaimAndFundDetails {
-                grant_claimed: source_claimed,
-                lockup_funded: lockup_amount,
-                manager_funded: manager_amount,
+                source_claimed,
+                source_remainder,
+                supplemental_funded: supplemental_amount,
                 owner_retained,
             },
         );
